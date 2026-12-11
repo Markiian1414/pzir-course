@@ -1,0 +1,5 @@
+host/.venv/
+host/__pycache__/
+host/*.db*
+firmware/Debug/
+firmware/Release/
