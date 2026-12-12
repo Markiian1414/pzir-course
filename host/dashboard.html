@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Тепловий режим ПК</title>
+<style>
+  body { font: 16px system-ui, sans-serif; max-width: 760px; margin: 32px auto; padding: 0 16px; color: #1c2b39; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 8px; }
+  .muted { color: #667788; }
+  .card { border: 1px solid #d5dde5; border-radius: 6px; padding: 12px 16px; margin: 14px 0; }
+  .temp { font-size: 44px; font-weight: 600; }
+  .ok { color: #1b7a3a; }
+  .alarm { color: #b32020; font-weight: 600; }
+  .warn { color: #a66a00; }
+  .badge { font-size: 12px; padding: 1px 6px; border: 1px solid #9aa8b5; border-radius: 4px; color: #44566a; vertical-align: middle; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid #e3e9ee; }
+</style>
+</head>
+<body>
+<h1>Тепловий режим ПК</h1>
+<div class="muted">Пристрій: <span id="device"></span> · <span id="conn">з’єднання…</span></div>
+
+<div class="card">
+  <h2>Поточна температура</h2>
+  <div><span class="temp" id="temp">—</span> <span id="unit"></span> <span class="badge" id="source"></span></div>
+  <div class="muted" id="stamp">Очікування даних</div>
+</div>
+
+<div class="card">
+  <h2>Стан системи</h2>
+  <p>Сповіщення: <span id="alarm">—</span></p>
+  <p>Світлодіод на платі: <span id="led">—</span></p>
+  <p>Остання команда: <span id="command">—</span></p>
+  <p>Остання помилка датчика: <span id="error">—</span></p>
+</div>
+
+<div class="card">
+  <h2>Останні події</h2>
+  <table>
+    <thead><tr><th>Час</th><th>Температура</th><th>Джерело</th></tr></thead>
+    <tbody id="history"></tbody>
+  </table>
+</div>
+
+<script>
+const DEVICE = 'stm32-f411-01';
+const STALE_AFTER_SEC = 10;
+const COMMAND_STATUS = {
+  applied: 'виконана (ACK отримано)',
+  pending: 'очікує підтвердження',
+  timeout: 'невідомо: ACK не отримано',
+  superseded: 'замінена новішою командою'
+};
+const LED_STATE = { on: 'увімкнено', off: 'вимкнено', unknown: 'невідомо (немає підтвердження)' };
+const ERROR_TEXT = { 1: 'датчик не відповів', 2: 'тайм-аут вимірювання', 3: 'помилка контрольної суми' };
+
+function setText(id, text, cls) {
+  const el = document.getElementById(id);
+  el.textContent = text;
+  if (cls !== undefined) el.className = cls;
+}
+
+async function getJson(path) {
+  const res = await fetch(path);
+  if (!res.ok) throw new Error(path + ' → HTTP ' + res.status);
+  return res.json();
+}
+
+function showLatest(item) {
+  if (!item) {
+    setText('temp', '—'); setText('unit', ''); setText('source', '');
+    setText('stamp', 'Даних ще немає', 'muted');
+    return;
+  }
+  setText('temp', item.value.toFixed(2));
+  setText('unit', '°C');
+  setText('source', item.source);
+  const age = Math.round((Date.now() - Date.parse(item.observed_at)) / 1000);
+  const when = new Date(item.observed_at).toLocaleString('uk-UA');
+  if (age > STALE_AFTER_SEC) {
+    setText('stamp', 'Дані застаріли: остання подія ' + age + ' с тому (' + when + ')', 'warn');
+  } else {
+    setText('stamp', 'Подія ' + item.event_id + ' · ' + when, 'muted');
+  }
+}
+
+function showState(state) {
+  if (!state.alarm) setText('alarm', 'ще немає даних', 'muted');
+  else if (state.alarm.on) setText('alarm', 'ПЕРЕГРІВ (> 70 °C)', 'alarm');
+  else setText('alarm', 'норма', 'ok');
+
+  setText('led', state.led ? LED_STATE[state.led] : '—', state.led === 'unknown' ? 'warn' : '');
+
+  const cmd = state.last_command;
+  if (!cmd) {
+    setText('command', '—', '');
+  } else {
+    const name = cmd.state ? 'alarm_on' : 'alarm_off';
+    const retries = cmd.retries ? ', повторів: ' + cmd.retries : '';
+    setText('command', '#' + cmd.command_id + ' ' + name + ' — ' + COMMAND_STATUS[cmd.status] + retries,
+            cmd.status === 'timeout' ? 'warn' : '');
+  }
+
+  const err = state.last_error;
+  if (!err) setText('error', '—', '');
+  else setText('error', 'код ' + err.error_code + ' (' + (ERROR_TEXT[err.error_code] || 'невідомий код') + '), ' +
+                        new Date(err.observed_at).toLocaleTimeString('uk-UA'), '');
+}
+
+function showHistory(events) {
+  const body = document.getElementById('history');
+  body.replaceChildren();
+  for (const item of events.slice().reverse()) {          // новіші зверху
+    const row = document.createElement('tr');
+    for (const text of [new Date(item.observed_at).toLocaleTimeString('uk-UA'),
+                        item.value.toFixed(2) + ' ' + item.unit, item.source]) {
+      const cell = document.createElement('td');
+      cell.textContent = text;
+      row.appendChild(cell);
+    }
+    body.appendChild(row);
+  }
+}
+
+async function refresh() {
+  try {
+    const base = '/api/devices/' + DEVICE;
+    const [latest, state, events] = await Promise.all([
+      getJson(base + '/latest'), getJson(base + '/state'), getJson(base + '/events?limit=15')
+    ]);
+    showLatest(latest); showState(state); showHistory(events);
+    setText('conn', 'API працює', 'muted');
+  } catch (err) {
+    setText('conn', 'API недоступне: ' + err.message, 'alarm');
+  }
+}
+
+document.getElementById('device').textContent = DEVICE;
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

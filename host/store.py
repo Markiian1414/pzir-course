@@ -38,6 +38,15 @@ def init_db(path: str = DB_PATH) -> None:
             retries INTEGER NOT NULL DEFAULT 0
         )""")
 
+        db.execute("""CREATE TABLE IF NOT EXISTS rule_state (
+            device_id TEXT PRIMARY KEY,
+            alarm_on INTEGER NOT NULL,
+            hot INTEGER NOT NULL,
+            cool INTEGER NOT NULL,
+            last_seq INTEGER,
+            updated_at TEXT NOT NULL
+        )""")
+
 
 def save_telemetry(event: dict, path: str = DB_PATH) -> bool:
     validate_telemetry_event(event)
@@ -104,4 +113,39 @@ def mark_command_status(command_id: int, status: str, now_iso: str, path: str = 
         db.execute(
             "UPDATE commands SET status = ?, updated_at = ? WHERE command_id = ? AND status = 'pending'",
             (status, now_iso, command_id),
+        )
+
+
+def supersede_pending(device_id: str, now_iso: str, path: str = DB_PATH) -> None:
+    """Нова команда замінює ще не підтверджену: стара більше не повторюється."""
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE commands SET status = 'superseded', updated_at = ? "
+            "WHERE device_id = ? AND status = 'pending'",
+            (now_iso, device_id),
+        )
+
+
+def load_rule_state(device_id: str, path: str = DB_PATH):
+    """Повертає (alarm_on, hot, cool, last_seq) або None, якщо стану ще немає."""
+    with sqlite3.connect(path) as db:
+        return db.execute(
+            "SELECT alarm_on, hot, cool, last_seq FROM rule_state WHERE device_id = ?",
+            (device_id,),
+        ).fetchone()
+
+
+def save_rule_state(device_id: str, alarm_on: int, hot: int, cool: int,
+                    last_seq, now_iso: str, path: str = DB_PATH) -> None:
+    with sqlite3.connect(path) as db:
+        db.execute(
+            """INSERT INTO rule_state (device_id, alarm_on, hot, cool, last_seq, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(device_id) DO UPDATE SET
+                   alarm_on = excluded.alarm_on,
+                   hot = excluded.hot,
+                   cool = excluded.cool,
+                   last_seq = excluded.last_seq,
+                   updated_at = excluded.updated_at""",
+            (device_id, alarm_on, hot, cool, last_seq, now_iso),
         )
