@@ -13,6 +13,7 @@
 | Компонент | Файли | Роль |
 |---|---|---|
 | Прошивка STM32F411 | `firmware/` | вимірює температуру, шле `S`/`E`, виконує команду `C`, відповідає `A` |
+| Конфігурація OpenOCD | `firmware/stm32_st_board.cfg` | прошивання й відлагодження через програматор (SWD) |
 | Шлюз | `host/gateway.py` | UART → JSON → MQTT; команди MQTT → UART; режим відтворення сценарію |
 | Обробник | `host/processor.py`, `policy.py`, `store.py` | валідація, дедуплікація, правило, команди, SQLite |
 | Контракти | `host/contract.py` | схеми повідомлень, перевірки, політика часу |
@@ -33,10 +34,11 @@
 
 ## Версії
 
-- ОС: Ubuntu 24.04, Python 3.12, SQLite зі стандартної бібліотеки Python
+- ОС: Ubuntu 24.04, Python 3.12.3, SQLite зі стандартної бібліотеки Python
 - `paho-mqtt==2.2.0`, `pyserial==3.5` (див. `host/requirements.txt`)
-- Брокер: Mosquitto (пакет Ubuntu: `<версія: dpkg -s mosquitto | grep Version>`)
-- Прошивка: STM32CubeMX `<версія>`, CMake, `arm-none-eabi-gcc` `<версія>`, VS Code, OpenOCD
+- Брокер: Mosquitto 2.0.18 (пакет Ubuntu `2.0.18-1build3`)
+- Прошивка: STM32CubeMX 6.18.1, CMake 3.28.3 (генератор Ninja), arm-none-eabi-gcc 13.2.1
+  (пакет `15:13.2.rel1-2`), OpenOCD 0.12.0, VS Code
 
 ## Запуск з нуля
 
@@ -69,8 +71,21 @@ python gateway.py --port /dev/ttyACM1 --broker 127.0.0.1        # інший п�
 Перед повторним прогоном сценарію з чистими даними: зупинити все, видалити `host/telemetry.db`
 і натиснути RESET на платі (плата пам'ятає останній `command_id`).
 
-**Прошивка:** `firmware/` (проєкт CubeMX + CMake). Збірка: `<команда або кнопка Build у VS Code>`,
-прошивання: `<команда OpenOCD / конфігурація WCH-Link>`.
+### Прошивка
+
+Проєкт створено в STM32CubeMX (`firmware/firmware.ioc`, генерація CMake).
+
+Збірка (пресети `Debug` і `Release` з `firmware/CMakePresets.json`):
+
+```bash
+cd firmware
+cmake --preset Debug
+cmake --build --preset Debug              # результат: build/Debug/firmware.elf
+```
+
+Прошивання й відлагодження: у VS Code (розширення STM32, режим Run and Debug) через OpenOCD з
+конфігурацією `firmware/stm32_st_board.cfg` (інтерфейс `stlink-dap`, SWD, `target/stm32f4x.cfg`).
+Програматор підключається до SWDIO/SWCLK плати (PA13/PA14), живлення плати бере з USB.
 
 ## Контракти
 
@@ -99,8 +114,8 @@ python gateway.py --port /dev/ttyACM1 --broker 127.0.0.1        # інший п�
 **Команда** (діє 10 с, повторюється кожні 4 с до ACK або кінця терміну):
 
 ```json
-{"schema_version":1,"command_id":1,"device_id":"stm32-f411-01","issued_at":"...","expires_at":"...",
- "action":"set_led","state":1}
+{"schema_version":1,"command_id":1,"device_id":"stm32-f411-01","issued_at":"2026-12-13T10:00:00+00:00",
+ "expires_at":"2026-12-13T10:00:10+00:00","action":"set_led","state":1}
 ```
 
 **ACK:** `{"schema_version":1,"command_id":1,"device_id":"stm32-f411-01","observed_at":"...","status":"applied"}`.
@@ -153,5 +168,7 @@ T8 (обрив порту й відновлення) `test_gateway.py`, обри
 
 - Методичні вказівки до курсового проєкту «Програмне забезпечення інтернету речей», 2026 (структура,
   приклад правила `advance()` з розділу 6.2, схеми повідомлень).
-- Драйвер DS18B20 (`firmware/Core/Src/ds18b20.c`): `<вказати джерело>`.
-- Допомога ШІ-асистента під час розробки коду й тестів: `<зазначити відповідно до правил університету>`.
+- Драйвер DS18B20 (`firmware/Core/Src/ds18b20.c`): послідовність команд 1-Wire і часові слоти за даташитом DS18B20
+  та статтею ControllersTech «How to interface DS18B20 with STM32»; реалізацію адаптовано під проєкт: GPIO в режимі open-drain, затримки на TIM2,
+  перевірка CRC-8, очікування завершення вимірювання, коди помилок.
+- DS18B20 Datasheet, Analog Devices (Maxim Integrated).
