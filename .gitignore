@@ -2,4 +2,6 @@ host/.venv/
 host/__pycache__/
 host/*.db*
 firmware/Debug/
-firmware/Release/
+firmware/Release
+host/tests/__pycache__/
+.vscode/

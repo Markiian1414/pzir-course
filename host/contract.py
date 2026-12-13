@@ -13,6 +13,10 @@ TOPIC_ACK = f"pzir/v15/{DEVICE_ID}/ack"
 # simulated - значення з файлу сценарію (режим відтворення)
 ALLOWED_SOURCES = {"sensor", "modeled", "simulated"}
 
+# Політика часу: подія старша за MAX_EVENT_AGE_SEC або «з майбутнього» (дрейф годинників) відхиляється.
+MAX_EVENT_AGE_SEC = 30.0
+MAX_FUTURE_SEC = 5.0
+
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -36,6 +40,16 @@ def _check_iso_utc(ts: str) -> None:
     stamp = datetime.fromisoformat(ts)
     if stamp.tzinfo is None or stamp.utcoffset() is None:
         raise ValueError("timezone required in observed_at")
+
+
+def check_fresh(observed_at: str, received_at: str,
+                max_age_sec: float = MAX_EVENT_AGE_SEC, max_future_sec: float = MAX_FUTURE_SEC) -> None:
+    """Відхиляє події зі старим часом і з майбутнього (обидва часи в UTC з часовим поясом)."""
+    delta = (datetime.fromisoformat(received_at) - datetime.fromisoformat(observed_at)).total_seconds()
+    if delta > max_age_sec:
+        raise ValueError(f"stale event: observed {delta:.0f} s before receipt")
+    if delta < -max_future_sec:
+        raise ValueError(f"event from the future: observed {-delta:.0f} s after receipt")
 
 
 def make_telemetry_event(device_id: str, seq: int, temp_c100: int, source: str = "sensor") -> dict:
@@ -110,15 +124,39 @@ def validate_error_event(event: dict) -> dict:
     return event
 
 
-def make_command(device_id: str, command_id: int, state: int) -> dict:
+def make_command(device_id: str, command_id: int, state: int,
+                 issued_at: str, expires_at: str) -> dict:
     return {
         "schema_version": 1,
         "command_id": command_id,
         "device_id": device_id,
-        "observed_at": utc_now_iso(),
+        "issued_at": issued_at,
+        "expires_at": expires_at,
         "action": "set_led",
         "state": state,
     }
+
+
+def validate_command(cmd: dict, now=None) -> dict:
+    """Перевіряє команду; прострочену (expires_at у минулому) відхиляє."""
+    required = {"schema_version", "command_id", "device_id",
+                "issued_at", "expires_at", "action", "state"}
+    if not isinstance(cmd, dict) or set(cmd) != required:
+        raise ValueError("invalid command fields")
+    if type(cmd["schema_version"]) is not int or cmd["schema_version"] != 1:
+        raise ValueError("unsupported schema_version")
+    if type(cmd["command_id"]) is not int or cmd["command_id"] < 0:
+        raise ValueError("invalid command_id")
+    if type(cmd["state"]) is not int or cmd["state"] not in (0, 1):
+        raise ValueError("invalid command state")
+    _check_iso_utc(cmd["issued_at"])
+    _check_iso_utc(cmd["expires_at"])
+    expires = datetime.fromisoformat(cmd["expires_at"])
+    if expires < datetime.fromisoformat(cmd["issued_at"]):
+        raise ValueError("expires_at is earlier than issued_at")
+    if (now or datetime.now(timezone.utc)) >= expires:
+        raise ValueError("command expired")
+    return cmd
 
 
 def make_ack(device_id: str, command_id: int, status: str = "applied") -> dict:

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import contract  # noqa: E402
-from processor import Processor, ACK_TIMEOUT_SEC, MAX_RETRIES  # noqa: E402
+from processor import Processor  # noqa: E402
 from scenario import ScenarioPlayer, load_scenario  # noqa: E402
 
 SCENARIO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -80,12 +80,13 @@ class ProcessorTests(ProcessorTestCase):
             self.feed(self.telemetry(seq, value))
         cid = self.sent[-1][1]["command_id"]
         now = datetime.now(timezone.utc)
-        for attempt in range(1, MAX_RETRIES + 2):
-            self.proc.check_timeouts(now + timedelta(seconds=(ACK_TIMEOUT_SEC + 1) * attempt))
+        for second in (5, 10, 15, 20):                       # перевірки без жодного ACK
+            self.proc.check_timeouts(now + timedelta(seconds=second))
         with sqlite3.connect(self.db) as db:
             status = db.execute("SELECT status FROM commands WHERE command_id = ?", (cid,)).fetchone()[0]
-        self.assertEqual(status, "timeout")
-        self.assertEqual(len([1 for t, _ in self.sent if t == "cmd"]), 1 + MAX_RETRIES)
+        self.assertEqual(status, "timeout")                  # невідомо, а не applied
+        published = len([1 for t, _ in self.sent if t == "cmd"])
+        self.assertEqual(published, 2)                       # відправка і одне повторення до кінця терміну
 
     def test_ack_for_superseded_command_is_ignored(self):
         for seq, value in enumerate([71.0, 72.0, 73.0]):

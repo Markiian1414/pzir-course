@@ -1,7 +1,7 @@
 import argparse
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import paho.mqtt.client as mqtt
 
@@ -13,11 +13,17 @@ from policy import AlarmState, advance, on_invalid
 from store import (
     DB_PATH, init_db, save_telemetry, save_error,
     create_command, get_pending_command, mark_command_retry, mark_command_status,
-    supersede_pending, load_rule_state, save_rule_state
+    supersede_pending, load_rule_state, save_rule_state, save_rejection
 )
 
-ACK_TIMEOUT_SEC = 4.0
-MAX_RETRIES = 3
+ACK_TIMEOUT_SEC = 4.0      # як часто повторювати команду, на яку немає ACK
+COMMAND_TTL_SEC = 10.0     # термін дії команди: expires_at = issued_at + TTL
+
+
+def topic_device(topic: str):
+    """pzir/v15/<device_id>/<тип> -> device_id (або None, якщо тема несподівана)."""
+    parts = topic.split("/")
+    return parts[2] if len(parts) == 4 else None
 
 
 class Processor:
@@ -44,9 +50,10 @@ class Processor:
     def _issue_command(self, action: str) -> None:
         led_state = 1 if action == "alarm_on" else 0
         now = utc_now_iso()
+        expires = (datetime.fromisoformat(now) + timedelta(seconds=COMMAND_TTL_SEC)).isoformat()
         supersede_pending(DEVICE_ID, now, self.db_path)
-        cid = create_command(DEVICE_ID, led_state, now, self.db_path)
-        cmd = make_command(DEVICE_ID, cid, led_state)
+        cid = create_command(DEVICE_ID, led_state, now, expires, self.db_path)
+        cmd = make_command(DEVICE_ID, cid, led_state, now, expires)
         self.publish(TOPIC_CMD, to_json(cmd))
         print(f"CMD ISSUED: id={cid} action={action} state={led_state}", flush=True)
 
@@ -56,6 +63,8 @@ class Processor:
             payload = json.loads(raw.decode("utf-8"))
             if not isinstance(payload, dict):
                 raise ValueError("payload must be a JSON object")
+            if payload.get("device_id") != topic_device(topic):
+                raise ValueError("device_id in payload does not match the topic")
             if topic == TOPIC_TELEMETRY:
                 self._on_telemetry(payload)
             elif topic == TOPIC_ERROR:
@@ -64,6 +73,7 @@ class Processor:
                 self._on_ack(payload)
         except (ValueError, TypeError, KeyError, UnicodeDecodeError) as exc:
             print("REJECTED:", exc, flush=True)
+            save_rejection(topic, str(exc), raw, utc_now_iso(), self.db_path)
             if topic == TOPIC_TELEMETRY:
                 # невалідна подія не є нормальним зразком: серія обривається
                 self.state = on_invalid(self.state)
@@ -105,19 +115,21 @@ class Processor:
         pending = get_pending_command(DEVICE_ID, self.db_path)
         if not pending:
             return
-        cid, state, updated_at, retries = pending
+        cid, state, updated_at, retries, created_at, expires_at = pending
         now_dt = now or datetime.now(timezone.utc)
-        elapsed = (now_dt - datetime.fromisoformat(updated_at)).total_seconds()
-        if elapsed < ACK_TIMEOUT_SEC:
-            return
         now_iso = now_dt.isoformat()
-        if retries < MAX_RETRIES:
-            mark_command_retry(cid, now_iso, self.db_path)
-            self.publish(TOPIC_CMD, to_json(make_command(DEVICE_ID, cid, state)))
-            print(f"CMD RETRY ({retries + 1}/{MAX_RETRIES}): id={cid} state={state}", flush=True)
-        else:
+        deadline = (datetime.fromisoformat(expires_at) if expires_at
+                    else datetime.fromisoformat(created_at) + timedelta(seconds=COMMAND_TTL_SEC))
+        if now_dt >= deadline:
+            # ACK не прийшов до кінця терміну дії: статус команди невідомий, не "виконано"
             mark_command_status(cid, "timeout", now_iso, self.db_path)
-            print(f"CMD TIMEOUT: id={cid}", flush=True)
+            print(f"CMD TIMEOUT: id={cid} (немає ACK до expires_at, стан невідомий)", flush=True)
+            return
+        if (now_dt - datetime.fromisoformat(updated_at)).total_seconds() >= ACK_TIMEOUT_SEC:
+            mark_command_retry(cid, now_iso, self.db_path)
+            self.publish(TOPIC_CMD, to_json(make_command(DEVICE_ID, cid, state,
+                                                        created_at, deadline.isoformat())))
+            print(f"CMD RETRY ({retries + 1}): id={cid} state={state}", flush=True)
 
 
 def main():

@@ -1,0 +1,49 @@
+GATEWAY MQTT READY
+REPLAY START: 36 rows, speed x2
+REPLAY 1/36: t=0s ok 55.2
+UART OPENED: /dev/ttyACM0 @ 115200 (offset=+0.0 C)
+REPLAY 2/36: t=2s ok 56.0
+REPLAY 3/36: t=4s ok 56.8
+REPLAY 4/36: t=6s ok 57.5
+REPLAY 5/36: t=8s ok 58.1
+REPLAY 6/36: t=10s ok 59.0
+REPLAY 7/36: t=12s ok 71.2
+REPLAY 8/36: t=14s ok 72.5
+REPLAY 9/36: t=16s ok 74.0
+UART TX -> C,1,1
+REPLAY 10/36: t=18s ok 75.1
+REPLAY 11/36: t=20s ok 76.0
+REPLAY 12/36: t=22s ok 75.4
+REPLAY 13/36: t=24s dup 
+UART TX -> C,1,1
+PUB ACK: command_id=1
+REPLAY 14/36: t=26s bad n/a
+REPLAY 15/36: t=28s error 1
+REPLAY 16/36: t=30s ok 73.0
+REPLAY 17/36: t=32s ok 72.0
+REPLAY 18/36: t=34s gap 
+REPLAY 19/36: t=36s ok 71.0
+REPLAY 20/36: t=38s ok 70.0
+REPLAY 21/36: t=40s ok 66.0
+REPLAY 22/36: t=42s ok 64.5
+REPLAY 23/36: t=44s ok 63.0
+UART TX -> C,2,0
+PUB ACK: command_id=2
+REPLAY 24/36: t=46s ok 60.0
+REPLAY 25/36: t=48s ok 58.0
+REPLAY 26/36: t=50s ok 70.0
+REPLAY 27/36: t=52s ok 70.0
+REPLAY 28/36: t=54s ok 70.0
+REPLAY 29/36: t=56s ok 71.0
+REPLAY 30/36: t=58s ok 71.5
+REPLAY 31/36: t=60s ok 72.0
+UART TX -> C,3,1
+PUB ACK: command_id=3
+REPLAY 32/36: t=62s ok 65.0
+REPLAY 33/36: t=64s ok 65.0
+REPLAY 34/36: t=66s ok 62.0
+REPLAY 35/36: t=68s ok 61.0
+UART TX -> C,4,0
+PUB ACK: command_id=4
+REPLAY 36/36: t=70s ok 58.0
+REPLAY FINISHED

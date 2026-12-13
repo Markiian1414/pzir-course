@@ -9,7 +9,7 @@ import serial
 
 from contract import (
     DEVICE_ID, TOPIC_TELEMETRY, TOPIC_ERROR, TOPIC_CMD, TOPIC_ACK,
-    make_telemetry_event, make_error_event, make_ack, to_json
+    make_telemetry_event, make_error_event, make_ack, to_json, validate_command
 )
 from scenario import load_scenario, replay
 
@@ -37,6 +37,21 @@ def parse_uart_line(line: str):
     if second == "applied":
         return None
     return (kind, int(first), int(second))
+
+
+def command_to_wire(payload: bytes, now=None):
+    """Команда з MQTT -> рядок для плати C,<id>,<0|1>.
+
+    None: команда для іншого пристрою.
+    ValueError: команда некоректна або прострочена (прострочену на плату не передаємо).
+    """
+    cmd = json.loads(payload.decode("utf-8"))
+    if not isinstance(cmd, dict):
+        raise ValueError("command must be a JSON object")
+    if cmd.get("device_id") != DEVICE_ID:
+        return None
+    validate_command(cmd, now)
+    return f"C,{cmd['command_id']},{cmd['state']}\n".encode("ascii")
 
 
 def handle_uart_line(line: str, publish, offset: float = 0.0, accept_samples: bool = True) -> bool:
@@ -106,17 +121,11 @@ def main():
 
     def on_message(client, userdata, message):
         try:
-            cmd = json.loads(message.payload.decode("utf-8"))
-            if cmd.get("device_id") != DEVICE_ID:
+            wire_cmd = command_to_wire(message.payload)
+            if wire_cmd is None:
                 return
-            cid = cmd["command_id"]
-            state = cmd["state"]
-            if type(cid) is not int or cid < 0 or state not in (0, 1):
-                raise ValueError("invalid command payload")
             if ser is None:
                 raise ValueError("UART is not connected")
-
-            wire_cmd = f"C,{cid},{state}\n".encode("ascii")
             with serial_lock:
                 ser.write(wire_cmd)
                 ser.flush()
