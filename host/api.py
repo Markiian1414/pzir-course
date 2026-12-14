@@ -1,10 +1,3 @@
-"""HTTP API та сторінка моніторингу (стандартна бібліотека, лише читання БД).
-
-  GET /                                   сторінка dashboard.html
-  GET /api/devices/<id>/latest            остання подія або null
-  GET /api/devices/<id>/events?limit=&offset=   до limit подій у часовому порядку
-  GET /api/devices/<id>/state             тривога, остання команда, стан світлодіода, остання помилка
-"""
 import json
 import re
 import sqlite3
